@@ -11,7 +11,6 @@ from cmap import Colormap
 import numpy as np
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
-import scipy
 from pint import Quantity
 resolution = 0.1 if 'y' in input("Would you like to use the 0.1 degree resolution (the alternative is the 0.25 degree resolution) [Y/n]: ").lower() else 0.25
 temperature_cm = Colormap("tol:rainbow_PuBr").to_mpl()
@@ -20,17 +19,14 @@ rain_cm = mcolors.LinearSegmentedColormap.from_list("rain_smooth", ["white", "do
 rh_cm = Colormap("cmasher:prinsenvlag").to_mpl()
 pressure_cm = Colormap("cmocean:balance").to_mpl()
 
-client = Client(source="google", model="ifs", resol="0p1")
+client = Client(source="google", model="ifs", resol=("0p1" if resolution == 0.1 else "0p25"))
 try:
    max_3h = int(input("Input the maximum step you would like to use (every increase of 1 is an increase in 3h): "))
 except Exception as e:
    print(e)
    print("The default 90h will be used")
    max_3h = 30
-UPSCALE_FACTOR = 1
 
-def upscale(array, factor, unit): # useless!
-   return array
 latest_run = client.latest(type="fc", step=0, param=["2t", "10u", "10v", "tp", "2d", "msl"])
 first_load = True if "y" in input(f"Is this your first time retrieving data from ECMWF Open Data for the following time ({latest_run}), at this resolution ({resolution} deg), and for the steps 0h - {3*max_3h}h? [y/N]: ").lower() else False
 if first_load:
@@ -41,46 +37,23 @@ if first_load:
       target="ecmwf_forecast.grib2"
    )
 
-try:
-   NORTH = float(input("Input the north latitude: "))
-   if resolution == 0.1:
-      NORTH = round(NORTH * 10) / 10
-   else:
-      NORTH = round(NORTH * 4) / 4
-except Exception as e:
-   print(e)
-   print("The default 90 degrees north latitude will be chosen.")
-   NORTH = 90
-try:
-   SOUTH = float(input("Input the south latitude: "))
-   if resolution == 0.1:
-      SOUTH = round(SOUTH * 10) / 10
-   else:
-      SOUTH = round(SOUTH * 4) / 4
-except Exception as e:
-   print(e)
-   print("The default -90 degrees south latitude will be chosen.")
-   SOUTH = -90
-try:
-   WEST = float(input("Input the west longitude: "))
-   if resolution == 0.1:
-      WEST = round(WEST * 10) / 10
-   else:
-      WEST = round(WEST * 4) / 4
-except Exception as e:
-   print(e)
-   print("The default -180 degrees west longitude will be chosen.")
-   WEST = -180
-try:
-   EAST = float(input("Input the east longitude: "))
-   if resolution == 0.1:
-      EAST = round(EAST * 10) / 10
-   else:
-      EAST = round(EAST * 4) / 4
-except Exception as e:
-   print(e)
-   print("The default 180 degrees east longitude will be chosen.")
-   EAST = 180
+def float_query(input_query, default_message, default):
+   try:
+      value = float(input(input_query))
+      if resolution == 0.1:
+         value = round(value * 10) / 10
+      else:
+         value = round(value * 4) / 4
+   except Exception as e:
+      print(e)
+      print(default_message)
+      value = default
+   return value
+
+NORTH = float_query("Input the north latitude: ", "The default 90 degrees north latitude will be chosen.", 90)
+SOUTH = float_query("Input the south latitude: ", "The default -90 degrees south latitude will be chosen.", -90)
+WEST = float_query("Input the west longitude: ", "The default -180 degrees west longitude will be chosen.", -180)
+EAST = float_query("Input the east longitude: ", "The default 180 degrees east longitude will be chosen.", 180)
 
 longitude_slice = slice(WEST, EAST)
 latitude_slice = slice(NORTH, SOUTH)
@@ -109,32 +82,23 @@ def data_loader(step):
       longitude=longitude_slice, latitude=latitude_slice, step=step_string)
 
    temperature_K = ds_2['t2m'].to_numpy() * units.K
-   temperature_K = upscale(temperature_K, UPSCALE_FACTOR, units.K)
    temperature_C = temperature_K.to('degC')
    dew_point_K = ds_2['d2m'].to_numpy() * units.K
-   dew_point_K = upscale(dew_point_K, UPSCALE_FACTOR, units.K)
    dew_point_C = dew_point_K.to('degC')
    relative_humidity = relative_humidity_from_dewpoint(temperature_C, dew_point_C)
    wind_u_ms = ds_10['u10'].to_numpy() * units.m / units.s
-   wind_u_ms = upscale(wind_u_ms, UPSCALE_FACTOR, units.m / units.s)
    wind_v_ms = ds_10['v10'].to_numpy() * units.m / units.s
-   wind_v_ms = upscale(wind_v_ms, UPSCALE_FACTOR, units.m / units.s)
    wind_u_kt = wind_u_ms.to('kt')
    wind_v_kt = wind_v_ms.to('kt')
    wind_speed_kt = np.sqrt(wind_u_kt ** 2 + wind_v_kt ** 2)
    mean_sea_pressure_Pa = ds_sea['msl'].to_numpy() * units.Pa
-   mean_sea_pressure_Pa = upscale(mean_sea_pressure_Pa, UPSCALE_FACTOR, units.Pa)
    mean_sea_pressure_hPa = mean_sea_pressure_Pa.to('hPa')
    longitude = ds_2['longitude'].to_numpy()
-   longitude = upscale(longitude, UPSCALE_FACTOR, 1)
    latitude = ds_2['latitude'].to_numpy()
-   latitude = upscale(latitude, UPSCALE_FACTOR, 1)
    total_precipitation_mmh = None
    if 3 <= step <= 3 * max_3h - 3:
       accum_precip_prev = ds_surface_prev['tp'].to_numpy() * units.m
-      accum_precip_prev = upscale(accum_precip_prev, UPSCALE_FACTOR, units.m)
       accum_precip_next = ds_surface_next['tp'].to_numpy() * units.m
-      accum_precip_next = upscale(accum_precip_next, UPSCALE_FACTOR, units.m)
       total_precipitation_mh = (accum_precip_next - accum_precip_prev) / 6
       total_precipitation_mmh = total_precipitation_mh.to(units.mm)
    return {
@@ -155,19 +119,29 @@ wind_barb_length = 6
 wind_barb_space = 5
 mode = 0
 
+dataset = data_loader(0)
 current_step = 0
 temperatures = []
 dew_points = []
 relative_humidity = []
-wind_speeds =[]
+wind_speeds = []
 wind_u = []
 wind_v = []
 msl = []
 longitudes = []
 latitudes = []
 total_precip = []
-
-for i in range(0, max_3h+1):
+temperatures.append(dataset['temp'])
+dew_points.append(dataset['dew'])
+relative_humidity.append(dataset['rh'])
+wind_speeds.append(dataset['wind'])
+wind_u.append(dataset['wind_u'])
+wind_v.append(dataset['wind_v'])
+msl.append(dataset['msl'])
+longitudes.append(dataset['long'])
+latitudes.append(dataset['lat'])
+total_precip.append(dataset['tp'])
+for i in range(1, max_3h+1):
    print(f"Loading Step: +{3*i}h")
    dataset = data_loader(3*i)
    temperatures.append(dataset['temp'])
@@ -177,19 +151,18 @@ for i in range(0, max_3h+1):
    wind_u.append(dataset['wind_u'])
    wind_v.append(dataset['wind_v'])
    msl.append(dataset['msl'])
-   longitudes.append(dataset['long'])
-   latitudes.append(dataset['lat'])
+   longitudes.append(longitudes[0])
+   latitudes.append(latitudes[0])
    total_precip.append(dataset['tp'])
 
 
 fig, ax = plt.subplots(subplot_kw={'projection': ccrs.PlateCarree()})
-extent = ax.get_extent(crs=ccrs.PlateCarree())
 ax.coastlines(resolution='110m', color='gray', linewidth=1)
 ax.add_feature(cfeature.BORDERS, edgecolor='gray', linewidth=0.8, linestyle='-')
 ax.add_feature(cfeature.STATES, edgecolor='gray', linewidth=0.5)
-color_map = ax.pcolormesh(longitudes[current_step], dataset["lat"], dataset["temp"], cmap=temperature_cm, vmin=-20, vmax=40)
-wind_barbs = ax.barbs(longitudes[current_step][::wind_barb_space], dataset["lat"][::wind_barb_space], wind_u[current_step][::wind_barb_space, ::wind_barb_space], wind_v[current_step][::wind_barb_space, ::wind_barb_space], length=wind_barb_length)
-isobars = ax.contour(longitudes[current_step], dataset["lat"], msl[current_step], colors=(0, 0, 0, 1))
+color_map = ax.pcolormesh(longitudes[current_step], latitudes[current_step], dataset["temp"], cmap=temperature_cm, vmin=-20, vmax=40)
+wind_barbs = ax.barbs(longitudes[current_step][::wind_barb_space], latitudes[current_step][::wind_barb_space], wind_u[current_step][::wind_barb_space, ::wind_barb_space], wind_v[current_step][::wind_barb_space, ::wind_barb_space], length=wind_barb_length)
+isobars = ax.contour(longitudes[current_step], latitudes[current_step], msl[current_step], colors=(0, 0, 0, 1))
 isobars.clabel()
 color_cbar = fig.colorbar(color_map, label="Temperature (C)")
 copyright_caption = plt.figtext(0.01, 0.01, f"Chart created using adapted ECMWF Open Data (IFS). Copyright © 2026 European Centre for Medium-Range Weather Forecasts (ECMWF), source www.ecmwf.int, licensed under CC BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/\nECMWF accepts no liability for errors or omissions in the data.", ha="left", va="bottom")
@@ -199,7 +172,7 @@ plt.ion()
 plt.show()
 
 def change_mode(mode_int):
-   global color_cbar, color_map, wind_barbs, dataset
+   global color_cbar, color_map, wind_barbs, dataset, isobars
    color_cbar.remove()
    color_map.remove()
    if mode_int == 0:
@@ -224,6 +197,9 @@ def change_mode(mode_int):
    wind_barbs = ax.barbs(longitudes[current_step][::wind_barb_space], latitudes[current_step][::wind_barb_space],
                          wind_u[current_step][::wind_barb_space, ::wind_barb_space],
                          wind_v[current_step][::wind_barb_space, ::wind_barb_space], length=wind_barb_length)
+   isobars.remove()
+   isobars = ax.contour(longitudes[current_step], latitudes[current_step], msl[current_step], colors=(0, 0, 0, 1))
+   isobars.clabel()
 
 
 def on_key(event):
@@ -247,7 +223,7 @@ def on_key(event):
          wind_barb_space -= 1
          wind_barb_space = max(1, wind_barb_space)
          wind_barbs.remove()
-         wind_barbs = ax.barbs(longitudes[current_step][::wind_barb_space], dataset["lat"][::wind_barb_space],
+         wind_barbs = ax.barbs(longitudes[current_step][::wind_barb_space], latitudes[current_step][::wind_barb_space],
                                wind_u[current_step][::wind_barb_space, ::wind_barb_space],
                                wind_v[current_step][::wind_barb_space, ::wind_barb_space], length=wind_barb_length)
       elif event.key == "ctrl+up":
