@@ -1,4 +1,5 @@
 import time
+import types
 
 from ecmwf.opendata import Client
 from datetime import datetime, timezone, timedelta
@@ -20,7 +21,7 @@ rh_cm = Colormap("cmasher:prinsenvlag").to_mpl()
 pressure_cm = Colormap("cmocean:balance").to_mpl()
 
 client = Client(source="google", model="ifs", resol=("0p1" if resolution == 0.1 else "0p25"))
-def int_query(input_query, default_message, default, restriction, reject_message):
+def int_query(input_query: str, default_message: str, default: float, restriction: types.FunctionType, reject_message: str):
    try:
       value = int(input(input_query))
       if not restriction(value):
@@ -45,28 +46,38 @@ if first_load:
       target="ecmwf_forecast.grib2"
    )
 
-def float_query(input_query, default_message, default):
+# Either rounds up, rounds down, or normally rounds a value.
+# If correction_type is positive, the value is rounded up. If correction_type is negative, the value is rounded down. If correction_type is 0, the value is rounded normally.
+def correct(value: float, correction_type: float):
+   if correction_type > 0:
+      return np.ceil(value)
+   elif correction_type < 0:
+      return np.floor(value)
+   else:
+      return np.round(value)
+
+def float_query(input_query: str, default_message: str, default: float, correction_type: float):
    try:
       value = float(input(input_query))
       if resolution == 0.1:
-         value = round(value * 10) / 10
+         value = correct(value * 10, correction_type) / 10
       else:
-         value = round(value * 4) / 4
+         value = correct(value * 4, correction_type) / 4
    except Exception as e:
       print(e)
       print(default_message)
       value = default
    return value
 
-NORTH = float_query("Input the north latitude: ", "The default 90 degrees north latitude will be chosen.", 90)
-SOUTH = float_query("Input the south latitude: ", "The default -90 degrees south latitude will be chosen.", -90)
-WEST = float_query("Input the west longitude: ", "The default -180 degrees west longitude will be chosen.", -180)
-EAST = float_query("Input the east longitude: ", "The default 180 degrees east longitude will be chosen.", 180)
+NORTH = float_query("Input the north latitude: ", "The default 90 degrees north latitude will be chosen.", 90, 1)
+SOUTH = float_query("Input the south latitude: ", "The default -90 degrees south latitude will be chosen.", -90, -1)
+WEST = float_query("Input the west longitude: ", "The default -180 degrees west longitude will be chosen.", -180, -1)
+EAST = float_query("Input the east longitude: ", "The default 180 degrees east longitude will be chosen.", 180, 1)
 
 longitude_slice = slice(WEST, EAST)
 latitude_slice = slice(NORTH, SOUTH)
 
-def data_loader(step):
+def data_loader(step: int):
    print(step)
    step_string = f"{step}h"
    prev_step_string = f"{step-3}h"
