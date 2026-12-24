@@ -12,7 +12,7 @@ import numpy as np
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
 from pint import Quantity
-resolution = 0.1 if 'y' in input("Would you like to use the 0.1 degree resolution (the alternative is the 0.25 degree resolution) [Y/n]: ").lower() else 0.25
+resolution = 0.1 if 'y' in input("Would you like to use the 0.1 degree resolution (the alternative is the 0.25 degree resolution) [y/N]: ").lower() else 0.25
 temperature_cm = Colormap("tol:rainbow_PuBr").to_mpl()
 wind_cm = Colormap("imagej:ice").to_mpl()
 rain_cm = mcolors.LinearSegmentedColormap.from_list("rain_smooth", ["white", "dodgerblue", "green", "yellow", "orange", "red", "maroon"], N=256)
@@ -20,18 +20,26 @@ rh_cm = Colormap("cmasher:prinsenvlag").to_mpl()
 pressure_cm = Colormap("cmocean:balance").to_mpl()
 
 client = Client(source="google", model="ifs", resol=("0p1" if resolution == 0.1 else "0p25"))
-try:
-   max_3h = int(input("Input the maximum step you would like to use (every increase of 1 is an increase in 3h): "))
-except Exception as e:
-   print(e)
-   print("The default 90h will be used")
-   max_3h = 30
+def int_query(input_query, default_message, default, restriction, reject_message):
+   try:
+      value = int(input(input_query))
+      if not restriction(value):
+         print(reject_message)
+         print(default_message)
+         value = default
+   except Exception as e:
+      print(e)
+      print(default_message)
+      value = default
+   return value
 
+min_3h = int_query("Input the minimum step you would like to use (every increase of 1 is an increase in 3h): ", "The default 0h minimum step will be chosen.", 0, lambda x : x >= 0, "Minimum step must be at least 0.")
+max_3h = int_query("Input the maximum step you would like to use (every increase of 1 is an increase in 3h): ", "The default 90h maximum step will be chosen.", 30, lambda x : x >= min_3h, "Maximum step must be larger than minimum step.")
 latest_run = client.latest(type="fc", step=0, param=["2t", "10u", "10v", "tp", "2d", "msl"])
-first_load = True if "y" in input(f"Is this your first time retrieving data from ECMWF Open Data for the following time ({latest_run}), at this resolution ({resolution} deg), and for the steps 0h - {3*max_3h}h? [y/N]: ").lower() else False
+first_load = True if "y" in input(f"Is this your first time retrieving data from ECMWF Open Data for the following time ({latest_run}), at this resolution ({resolution} deg), and for the steps {3*min_3h}h - {3*max_3h}h? [y/N]: ").lower() else False
 if first_load:
    client.retrieve(
-      step=[i*3 for i in range(0, max_3h+1)],
+      step=[i*3 for i in range(min_3h, max_3h+1)],
       type="fc",
       param=["2t", "10u", "10v", "tp", "2d", "msl"],
       target="ecmwf_forecast.grib2"
@@ -59,6 +67,7 @@ longitude_slice = slice(WEST, EAST)
 latitude_slice = slice(NORTH, SOUTH)
 
 def data_loader(step):
+   print(step)
    step_string = f"{step}h"
    prev_step_string = f"{step-3}h"
    next_step_string = f"{step+3}h"
@@ -73,7 +82,7 @@ def data_loader(step):
       longitude=longitude_slice, latitude=latitude_slice, step=step_string)
    ds_surface_prev = xr.open_dataset("ecmwf_forecast.grib2", engine="cfgrib",
                                 backend_kwargs={"filter_by_keys": {"typeOfLevel": "surface"}}).sel(
-      longitude=longitude_slice, latitude=latitude_slice, step=prev_step_string) if step >= 3 else None
+      longitude=longitude_slice, latitude=latitude_slice, step=prev_step_string) if step >= min_3h * 3 + 3 else None
    ds_surface_next = xr.open_dataset("ecmwf_forecast.grib2", engine="cfgrib",
                                 backend_kwargs={"filter_by_keys": {"typeOfLevel": "surface"}}).sel(
       longitude=longitude_slice, latitude=latitude_slice, step=next_step_string) if step <= max_3h * 3 - 3 else None
@@ -96,11 +105,21 @@ def data_loader(step):
    longitude = ds_2['longitude'].to_numpy()
    latitude = ds_2['latitude'].to_numpy()
    total_precipitation_mmh = None
-   if 3 <= step <= 3 * max_3h - 3:
+   accum_precip = ds_surface['tp'].to_numpy() * units.m
+   if 3 * min_3h + 3 <= step <= 3 * max_3h - 3:
       accum_precip_prev = ds_surface_prev['tp'].to_numpy() * units.m
       accum_precip_next = ds_surface_next['tp'].to_numpy() * units.m
       total_precipitation_mh = (accum_precip_next - accum_precip_prev) / 6
       total_precipitation_mmh = total_precipitation_mh.to(units.mm)
+   elif step > 3 * max_3h - 3:
+      accum_precip_prev = ds_surface_prev['tp'].to_numpy() * units.m
+      total_precipitation_mh = (accum_precip - accum_precip_prev) / 3
+      total_precipitation_mmh = total_precipitation_mh.to(units.mm)
+   elif step < 3 * min_3h + 3:
+      accum_precip_next = ds_surface_next['tp'].to_numpy() * units.m
+      total_precipitation_mh = (accum_precip_next - accum_precip) / 3
+      total_precipitation_mmh = total_precipitation_mh.to(units.mm)
+
    return {
       "temp": temperature_C.m,
       "dew": dew_point_C.m,
@@ -119,11 +138,12 @@ wind_barb_length = 6
 wind_barb_space = 5
 mode = 0
 
-dataset = data_loader(0)
-current_step = 0
+dataset = data_loader(int(3 * min_3h))
+current_step = min_3h
 temperatures = []
 dew_points = []
 relative_humidity = []
+
 wind_speeds = []
 wind_u = []
 wind_v = []
@@ -141,7 +161,7 @@ msl.append(dataset['msl'])
 longitudes.append(dataset['long'])
 latitudes.append(dataset['lat'])
 total_precip.append(dataset['tp'])
-for i in range(1, max_3h+1):
+for i in range(min_3h+1, max_3h+1):
    print(f"Loading Step: +{3*i}h")
    dataset = data_loader(3*i)
    temperatures.append(dataset['temp'])
@@ -189,7 +209,7 @@ def change_mode(mode_int):
       color_cbar = fig.colorbar(color_map, label="Wind Speed (kt)")
    elif mode_int == 4:
       color_map = ax.pcolormesh(longitudes[current_step], latitudes[current_step], total_precip[current_step], cmap=rain_cm, vmin=0, vmax=20)
-      color_cbar = fig.colorbar(color_map, label="Total Precipitation (mm/h) (measured using Central Difference of Accum. Precipitation)")
+      color_cbar = fig.colorbar(color_map, label="Total Precipitation (mm/h) (est.)")
    elif mode_int == 5:
       color_map = ax.pcolormesh(longitudes[current_step], latitudes[current_step], msl[current_step], cmap=pressure_cm, vmin=980, vmax=1040)
       color_cbar = fig.colorbar(color_map, label="Mean Sea Level Pressure (hPa)")
@@ -240,7 +260,7 @@ def on_key(event):
          plt.title(
             f"ECMWF-Opendata Forecasted Analysis Valid {latest_run + timedelta(hours=3*current_step)}z, Obs: {latest_run}z")
       elif event.key == "alt+down":
-         current_step = max(0, current_step - 1)
+         current_step = max(min_3h, current_step - 1)
          change_mode(mode)
          plt.title(
             f"ECMWF-Opendata Forecasted Analysis Valid {latest_run + timedelta(hours=3*current_step)}z, Obs: {latest_run}z")
