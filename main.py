@@ -177,23 +177,20 @@ logs = []
 def log_panel():
    body = Text("\n").join(logs) if logs else Text("No logs!", style='dim')
    return Panel(body, title="Logs", border_style="cyan")
-
+live = Live(log_panel(), console=console, refresh_per_second=4) 
 wind_barb_length = 6
 wind_barb_space = 5
 mode = 0
 
 def log_prog(text):
-   with Live(log_panel(), console=console, refresh_per_second=4) as live:
-      logs.append(Text.from_markup(f"[yellow][b]PROG:[/] {text}[/yellow]"))
-      live.update(log_panel())
+   logs.append(Text.from_markup(f"[yellow][b]PROG:[/] {text}[/yellow]"))
+   live.update(log_panel())
 def log_succ(text):
-   with Live(log_panel(), console=console, refresh_per_second=4) as live:
-      logs.append(Text.from_markup(f"[green][b]SUCC:[/] {text}[/green]"))
-      live.update(log_panel())
+   logs.append(Text.from_markup(f"[green][b]SUCC:[/] {text}[/green]"))
+   live.update(log_panel())
 def log(text):
-   with Live(log_panel(), console=console, refresh_per_second=4) as live:
-      logs.append(Text.from_markup(f"[b]LOG:[/] {text}"))
-      live.update(log_panel())
+   logs.append(Text.from_markup(f"[b]LOG:[/] {text}"))
+   live.update(log_panel())
 
 log_prog("Loading Step: [b]+0h[/]")
 dataset = data_loader(int(3 * min_3h))
@@ -220,25 +217,24 @@ longitudes.append(dataset['long'])
 latitudes.append(dataset['lat'])
 total_precip.append(dataset['tp'])
 log_succ("Finished Loading!")
-with Live(log_panel(), console=console, refresh_per_second=4) as live:
-   for i in range(min_3h + 1, max_3h + 1):
-      log_prog(f"Loading Step: [b]+{3 * i}h[/]")
-      live.update(log_panel())
-      dataset = data_loader(3 * i)
-      temperatures.append(dataset['temp'])
-      dew_points.append(dataset['dew'])
-      relative_humidity.append(dataset['rh'])
-      wind_speeds.append(dataset['wind'])
-      wind_u.append(dataset['wind_u'])
-      wind_v.append(dataset['wind_v'])
-      msl.append(dataset['msl'])
-      longitudes.append(longitudes[0])
-      latitudes.append(latitudes[0])
-      total_precip.append(dataset['tp'])
-      log_succ("Finished Loading!")
-      live.update(log_panel())
-   log_succ("Finished Loading all Steps!")
+for i in range(min_3h + 1, max_3h + 1):
+   log_prog(f"Loading Step: [b]+{3 * i}h[/]")
    live.update(log_panel())
+   dataset = data_loader(3 * i)
+   temperatures.append(dataset['temp'])
+   dew_points.append(dataset['dew'])
+   relative_humidity.append(dataset['rh'])
+   wind_speeds.append(dataset['wind'])
+   wind_u.append(dataset['wind_u'])
+   wind_v.append(dataset['wind_v'])
+   msl.append(dataset['msl'])
+   longitudes.append(longitudes[0])
+   latitudes.append(latitudes[0])
+   total_precip.append(dataset['tp'])
+   log_succ("Finished Loading!")
+   live.update(log_panel())
+log_succ("Finished Loading all Steps!")
+live.update(log_panel())
 
 time.sleep(1)
 
